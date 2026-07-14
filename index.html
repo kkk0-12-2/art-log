@@ -133,6 +133,23 @@
   <button id="btn-close-dialog" class="btn text">閉じる</button>
 </dialog>
 
+<!-- OCR(写真の文字読み取り)パネル -->
+<div id="ocr-overlay" class="ocr-overlay" hidden>
+  <div class="ocr-box">
+    <h2 class="ocr-title">写真から文字を読み取る</h2>
+    <p id="ocr-status" class="ocr-status">準備中…</p>
+    <textarea id="ocr-text" rows="6" hidden placeholder="読み取った文字がここに出ます。手直しできます。"></textarea>
+    <div id="ocr-actions" class="ocr-actions" hidden>
+      <p class="ocr-hint">読み取った文字を、下のどこに入れますか?(あとから手直しできます)</p>
+      <button type="button" id="ocr-to-title" class="btn secondary">展示名に入れる</button>
+      <button type="button" id="ocr-add-artist" class="btn secondary">アーティストに追加(行ごと)</button>
+      <button type="button" id="ocr-to-notes" class="btn secondary">メモに追記</button>
+    </div>
+    <button type="button" id="ocr-close" class="btn text">閉じる</button>
+  </div>
+</div>
+
+<script src="vendor/tesseract/tesseract.min.js?v=2"></script>
 <script src="app.js?v=2"></script>
 </body>
 </html>

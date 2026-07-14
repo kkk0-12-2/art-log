@@ -78,6 +78,66 @@ async function processImageFile(file) {
   return { blob, thumb };
 }
 
+/* ================= OCR(写真の文字読み取り) ================= */
+// Tesseract.js をローカル同梱で実行。画像は端末外に出ない・API不要・無料。
+
+let ocrWorker = null;      // 使い回すワーカー(初期化は重いので1回だけ)
+let ocrWorkerInit = null;  // 初期化中の Promise
+
+async function getOCRWorker() {
+  if (ocrWorker) return ocrWorker;
+  if (ocrWorkerInit) return ocrWorkerInit;
+  if (typeof Tesseract === "undefined") throw new Error("OCRライブラリを読み込めませんでした");
+  ocrWorkerInit = Tesseract.createWorker("jpn", 1, {
+    workerPath: "vendor/tesseract/worker.min.js",
+    corePath: "vendor/tesseract/",
+    langPath: "tessdata/",
+    logger: m => {
+      if (m.status === "recognizing text") {
+        setOcrStatus(`読み取り中… ${Math.round(m.progress * 100)}%`);
+      } else if (m.status && m.progress !== undefined) {
+        setOcrStatus(`準備中… (${m.status})`);
+      }
+    },
+  }).then(w => { ocrWorker = w; return w; });
+  return ocrWorkerInit;
+}
+
+function setOcrStatus(text) {
+  const el = $("ocr-status");
+  if (el) el.textContent = text;
+}
+
+async function runOCR(blob) {
+  const overlay = $("ocr-overlay");
+  const textArea = $("ocr-text");
+  const actions = $("ocr-actions");
+  overlay.hidden = false;
+  textArea.hidden = true;
+  actions.hidden = true;
+  setOcrStatus("準備中…(初回はモデルの読み込みに10〜20秒ほどかかります)");
+  try {
+    const worker = await getOCRWorker();
+    setOcrStatus("読み取り中…");
+    const { data } = await worker.recognize(blob);
+    const text = (data.text || "").replace(/[ \t]+\n/g, "\n").trim();
+    if (!text) {
+      setOcrStatus("文字を読み取れませんでした。別の写真か、明るく正面から撮ったものでお試しください。");
+      return;
+    }
+    setOcrStatus("読み取り結果(手直しできます):");
+    textArea.value = text;
+    textArea.hidden = false;
+    actions.hidden = false;
+  } catch (e) {
+    setOcrStatus("読み取りに失敗しました: " + e.message);
+  }
+}
+
+function closeOCR() {
+  $("ocr-overlay").hidden = true;
+}
+
 /* ================= EXIF(撮影日時・GPS) ================= */
 
 async function readExif(file) {
@@ -165,6 +225,7 @@ let formPhotos = [];
 let formArtists = [];
 let dateLocked = false;  // true なら EXIF で鑑賞日を上書きしない
 let formGps = null;      // 写真から拾った位置情報 {lat, lng}(地図機能で使う)
+let formCoverId = null;  // 表紙に指定した写真の id(未指定なら自動)
 let objectURLs = [];            // 描画のたびに revoke する URL
 
 function freeURLs() {
@@ -280,7 +341,9 @@ async function buildVisitCard(v) {
     </div>`;
 
   const photos = await getAll("photos", "visitId", v.id);
-  const first = photos.find(p => p.kind === "photo") || photos[0];
+  // 表紙: 明示指定があればそれを、なければ最初の作品写真、最後に任意の1枚
+  const cover = v.coverId && photos.find(p => p.id === v.coverId);
+  const first = cover || photos.find(p => p.kind === "photo") || photos[0];
   let thumbEl;
   if (first) {
     thumbEl = document.createElement("img");
@@ -496,6 +559,7 @@ async function openForm(visit, photos) {
   formPhotos = (photos || []).map(p => ({ ...p, existing: true }));
   dateLocked = !!visit; // 編集時は日付を勝手に変えない
   formGps = null;
+  formCoverId = visit ? (visit.coverId || null) : null;
   $("date-hint").hidden = true;
 
   $("f-id").value = visit ? visit.id : "";
@@ -551,6 +615,10 @@ function addArtistFromInput() {
 }
 
 function renderFormPhotos() {
+  // 表紙指定した写真が消えていたら指定を解除
+  if (formCoverId && !formPhotos.some(p => p.id === formCoverId && !p.removed)) {
+    formCoverId = null;
+  }
   for (const kind of ["photo", "handout"]) {
     const grid = $(kind === "photo" ? "photo-previews" : "handout-previews");
     grid.innerHTML = "";
@@ -571,6 +639,32 @@ function renderFormPhotos() {
         renderFormPhotos();
       });
       cell.append(img, del);
+
+      // 表紙にする★(作品写真のみ)
+      if (kind === "photo") {
+        const star = document.createElement("button");
+        star.type = "button";
+        const isCover = formCoverId === p.id;
+        star.className = "cover-star" + (isCover ? " on" : "");
+        star.textContent = isCover ? "★ 表紙" : "☆ 表紙";
+        star.title = "この写真を一覧の表紙にする";
+        star.addEventListener("click", () => {
+          formCoverId = isCover ? null : p.id; // もう一度押すと解除
+          renderFormPhotos();
+        });
+        cell.append(star);
+      }
+
+      // 配布物・キャプションは文字を読み取れる(OCR)
+      if (kind === "handout") {
+        const ocr = document.createElement("button");
+        ocr.type = "button";
+        ocr.className = "ocr-btn";
+        ocr.textContent = "文字を読取";
+        ocr.title = "この写真から展示名・作家名を読み取る";
+        ocr.addEventListener("click", () => runOCR(p.blob));
+        cell.append(ocr);
+      }
       grid.appendChild(cell);
     });
   }
@@ -636,6 +730,10 @@ async function saveForm(e) {
     visit.lat = formGps.lat;
     visit.lng = formGps.lng;
   }
+  // 表紙指定(残っている写真のみ有効)
+  if (formCoverId && formPhotos.some(p => p.id === formCoverId && !p.removed)) {
+    visit.coverId = formCoverId;
+  }
 
   await tx("visits", "readwrite", s => s.put(visit));
   await tx("photos", "readwrite", s => {
@@ -647,6 +745,7 @@ async function saveForm(e) {
 
   formPhotos = [];
   formArtists = [];
+  formCoverId = null;
   renderDetail(id, backTarget);
 }
 
@@ -771,6 +870,32 @@ async function init() {
   // ライトボックス
   $("lightbox").addEventListener("click", closeLightbox);
   $("lightbox-close").addEventListener("click", closeLightbox);
+
+  // OCR結果の受け渡し先
+  $("ocr-close").addEventListener("click", closeOCR);
+  $("ocr-to-title").addEventListener("click", () => {
+    const t = $("ocr-text").value.trim().replace(/\s*\n\s*/g, " ");
+    if (!t) return;
+    const cur = $("f-title").value.trim();
+    $("f-title").value = cur ? cur + " " + t : t;
+    closeOCR();
+  });
+  $("ocr-add-artist").addEventListener("click", () => {
+    let added = false;
+    for (const line of $("ocr-text").value.split(/\n+/)) {
+      const name = line.trim();
+      if (name && !formArtists.includes(name)) { formArtists.push(name); added = true; }
+    }
+    if (added) renderFormChips();
+    closeOCR();
+  });
+  $("ocr-to-notes").addEventListener("click", () => {
+    const t = $("ocr-text").value.trim();
+    if (!t) return;
+    const cur = $("f-notes").value;
+    $("f-notes").value = cur ? cur + "\n\n" + t : t;
+    closeOCR();
+  });
 
   // バックアップ
   $("btn-export").addEventListener("click", () => $("backup-dialog").showModal());

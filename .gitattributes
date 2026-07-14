@@ -1,0 +1,3 @@
+*.wasm binary
+*.gz binary
+*.traineddata binary
