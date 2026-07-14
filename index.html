@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#1a1a1a">
+<title>Art Log — 鑑賞記録</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="app-header">
+  <h1 class="app-title">Art Log</h1>
+  <button id="btn-export" class="icon-btn" title="バックアップ(書き出し/読み込み)">⇅</button>
+</header>
+
+<main id="main">
+  <!-- タイムライン -->
+  <section id="view-timeline" class="view">
+    <div class="search-bar">
+      <input type="search" id="search-input" placeholder="キーワード検索(展示・会場・アーティスト・メモ)">
+    </div>
+    <div id="timeline-list"></div>
+    <p id="timeline-empty" class="empty-msg" hidden>
+      まだ記録がありません。<br>右下の「+」から最初の鑑賞を記録しましょう。
+    </p>
+  </section>
+
+  <!-- アーティスト一覧 -->
+  <section id="view-artists" class="view" hidden>
+    <div id="artist-list"></div>
+    <p id="artists-empty" class="empty-msg" hidden>まだアーティストの記録がありません。</p>
+  </section>
+
+  <!-- 写真ウォール -->
+  <section id="view-photos" class="view" hidden>
+    <div id="photo-wall" class="wall-grid"></div>
+    <p id="photos-empty" class="empty-msg" hidden>まだ写真がありません。<br>記録に写真を追加すると、ここに全部並びます。</p>
+  </section>
+
+  <!-- 訪問詳細 -->
+  <section id="view-detail" class="view" hidden>
+    <div id="detail-content"></div>
+  </section>
+
+  <!-- 記録フォーム(新規/編集) -->
+  <section id="view-form" class="view" hidden>
+    <form id="visit-form">
+      <input type="hidden" id="f-id">
+      <p class="form-lead">写真を選ぶだけでOK。あとは書きたいときに。</p>
+      <div class="field">
+        <label>作品の写真</label>
+        <input type="file" id="f-photos" accept="image/*" multiple hidden>
+        <button type="button" class="add-photo-btn" data-target="f-photos">＋ 写真を追加</button>
+        <div id="photo-previews" class="photo-grid"></div>
+      </div>
+      <div class="field">
+        <label>配布テキスト・キャプション</label>
+        <input type="file" id="f-handouts" accept="image/*" multiple hidden>
+        <button type="button" class="add-photo-btn" data-target="f-handouts">＋ 配布物・キャプションの写真を追加</button>
+        <div id="handout-previews" class="photo-grid"></div>
+      </div>
+      <div class="field">
+        <label for="f-date">鑑賞日</label>
+        <input type="date" id="f-date" required>
+        <p id="date-hint" class="hint" hidden></p>
+      </div>
+      <div class="field">
+        <label for="f-title">展示名(あとからでOK)</label>
+        <input type="text" id="f-title" placeholder="例: コレクション展 2026">
+      </div>
+      <div class="field">
+        <label for="f-venue">会場(あとからでOK)</label>
+        <input type="text" id="f-venue" placeholder="例: 東京都現代美術館" list="venue-suggest">
+        <datalist id="venue-suggest"></datalist>
+      </div>
+      <div class="field">
+        <label for="f-artist-input">アーティスト(あとからでOK・複数可)</label>
+        <div class="chip-input" id="artist-chip-area">
+          <input type="text" id="f-artist-input" placeholder="名前を入力して Enter か 追加" list="artist-suggest">
+          <datalist id="artist-suggest"></datalist>
+          <button type="button" id="btn-add-artist" class="small-btn">追加</button>
+        </div>
+        <div id="artist-chips" class="chips"></div>
+      </div>
+      <div class="field">
+        <label for="f-notes">メモ・感想(走り書きでOK)</label>
+        <textarea id="f-notes" rows="4" placeholder="整えなくていい。そのとき思ったことをそのまま"></textarea>
+      </div>
+      <div class="form-actions">
+        <button type="button" id="btn-cancel" class="btn secondary">キャンセル</button>
+        <button type="submit" class="btn primary">保存</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<!-- 下部ナビ -->
+<nav class="tab-bar">
+  <button class="tab active" data-view="timeline">🗓 記録</button>
+  <button class="tab" data-view="photos">🖼 写真</button>
+  <button class="tab" data-view="artists">👤 アーティスト</button>
+</nav>
+
+<!-- 追加ボタン -->
+<button id="fab" class="fab" title="鑑賞を記録">＋</button>
+
+<!-- 画像ビューア -->
+<div id="lightbox" class="lightbox" hidden>
+  <button id="lightbox-close" class="lightbox-close">✕</button>
+  <img id="lightbox-img" alt="">
+  <div id="lightbox-caption" class="lightbox-caption" hidden>
+    <div id="lc-title" class="lc-title"></div>
+    <div id="lc-meta" class="lc-meta"></div>
+    <div id="lc-artists" class="lc-artists"></div>
+    <button id="lc-open" class="lc-open">この記録を開く →</button>
+  </div>
+</div>
+
+<!-- バックアップダイアログ -->
+<dialog id="backup-dialog">
+  <h2>バックアップ</h2>
+  <p class="dialog-note">データはこの端末のブラウザ内に保存されています。<br>定期的に書き出しての保管をおすすめします。</p>
+  <div class="dialog-actions">
+    <button id="btn-do-export" class="btn primary">ファイルに書き出す</button>
+    <button id="btn-do-import" class="btn secondary">ファイルから読み込む</button>
+    <input type="file" id="import-file" accept=".json" hidden>
+  </div>
+  <button id="btn-close-dialog" class="btn text">閉じる</button>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
