@@ -182,6 +182,30 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// URLを正規化。スキーム省略なら https:// を補い、http(s) 以外(javascript: 等)は弾く。
+function normalizeURL(raw) {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  const withScheme = /^https?:\/\//i.test(s) ? s : "https://" + s;
+  try {
+    const u = new URL(withScheme);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+
+// リンクの表示ラベル。長いURLはドメイン名だけ見せる。
+function linkLabel(url) {
+  try {
+    const u = new URL(url);
+    return u.hostname.replace(/^www\./, "") + (u.pathname !== "/" ? "…" : "");
+  } catch {
+    return url;
+  }
+}
+
 /* ================= 画面切り替え ================= */
 
 function showView(name) {
@@ -377,6 +401,7 @@ async function renderDetail(id, from) {
     <p class="detail-date">${fmtDate(v.date)}</p>
     <h2 class="detail-title">${esc(v.title || "無題")}</h2>
     ${v.venue ? `<p class="detail-venue">📍 ${esc(v.venue)}</p>` : ""}
+    ${v.url ? `<p class="detail-link"><a href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(linkLabel(v.url))}</a></p>` : ""}
     <div class="chips" id="detail-artists"></div>
     ${v.notes ? `<div class="detail-notes">${esc(v.notes)}</div>` : ""}
     ${works.length ? `<div class="detail-section-label">作品の写真</div><div class="photo-grid" id="detail-photos"></div>` : ""}
@@ -477,6 +502,7 @@ async function openForm(visit, photos) {
   $("f-date").value = visit ? visit.date : new Date().toLocaleDateString("sv-SE");
   $("f-title").value = visit ? visit.title : "";
   $("f-venue").value = visit ? (visit.venue || "") : "";
+  $("f-url").value = visit ? (visit.url || "") : "";
   $("f-notes").value = visit ? (visit.notes || "") : "";
   $("f-artist-input").value = "";
 
@@ -507,13 +533,19 @@ function renderFormChips() {
   });
 }
 
+// 区切り文字(, 、 / ／ ; ; 改行 タブ)で複数名に分割。
+// スペースと・(中黒)は名前の一部になりうるので区切らない(例: "Jane Doe" "パウル・クレー")。
 function addArtistFromInput() {
   const input = $("f-artist-input");
-  const name = input.value.trim();
-  if (name && !formArtists.includes(name)) {
-    formArtists.push(name);
-    renderFormChips();
+  let added = false;
+  for (const raw of input.value.split(/[,、\/／;；\n\r\t]+/)) {
+    const name = raw.trim();
+    if (name && !formArtists.includes(name)) {
+      formArtists.push(name);
+      added = true;
+    }
   }
+  if (added) renderFormChips();
   input.value = "";
   input.focus();
 }
@@ -578,6 +610,7 @@ async function saveForm(e) {
     date: $("f-date").value,
     title: $("f-title").value.trim(),
     venue: $("f-venue").value.trim(),
+    url: normalizeURL($("f-url").value),
     artists: formArtists,
     notes: $("f-notes").value.trim(),
     createdAt: isNew ? Date.now() : undefined,
@@ -585,7 +618,7 @@ async function saveForm(e) {
 
   // 写真だけで記録として成立させる(完全に空の記録だけ防ぐ)
   const hasPhoto = formPhotos.some(p => !p.removed);
-  if (!hasPhoto && !visit.title && !visit.notes && !formArtists.length) {
+  if (!hasPhoto && !visit.title && !visit.notes && !visit.url && !formArtists.length) {
     alert("写真を追加するか、展示名かメモを入力してください。");
     return;
   }
@@ -705,16 +738,34 @@ async function init() {
   $("f-artist-input").addEventListener("keydown", e => {
     if (e.key === "Enter") { e.preventDefault(); addArtistFromInput(); }
   });
+  // 区切り文字を入力・貼り付けした瞬間、完成した名前をチップ化(末尾の入力中の分は残す)
+  $("f-artist-input").addEventListener("input", e => {
+    const val = e.target.value;
+    if (!/[,、\/／;；\n\r\t]/.test(val)) return;
+    const parts = val.split(/[,、\/／;；\n\r\t]+/);
+    const tail = parts.pop();               // 最後は入力途中かもしれないので残す
+    let added = false;
+    for (const raw of parts) {
+      const name = raw.trim();
+      if (name && !formArtists.includes(name)) { formArtists.push(name); added = true; }
+    }
+    if (added) renderFormChips();
+    e.target.value = tail;
+  });
   document.querySelectorAll(".add-photo-btn").forEach(btn => {
     btn.addEventListener("click", () => $(btn.dataset.target).click());
   });
+  // FileList はライブ参照なので、input をクリアする前に配列へ複写してから渡す
+  // (複写せずに value="" するとリストが空になり、複数選択の2枚目以降が失われる)
   $("f-photos").addEventListener("change", e => {
-    handleFiles(e.target.files, "photo");
+    const files = [...e.target.files];
     e.target.value = "";
+    handleFiles(files, "photo");
   });
   $("f-handouts").addEventListener("change", e => {
-    handleFiles(e.target.files, "handout");
+    const files = [...e.target.files];
     e.target.value = "";
+    handleFiles(files, "handout");
   });
 
   // ライトボックス
